@@ -5,12 +5,18 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      publish_verified:
+        description: "Publish the exact checked 0.1.2 Linux wheel"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   linux:
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish_verified
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -33,6 +39,7 @@ jobs:
           path: dist
 
   macos:
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish_verified
     runs-on: macos-latest
     strategy:
       matrix:
@@ -54,6 +61,7 @@ jobs:
           path: dist
 
   windows:
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish_verified
     runs-on: windows-latest
     strategy:
       matrix:
@@ -76,6 +84,7 @@ jobs:
           path: dist
 
   sdist:
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish_verified
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,3 +115,27 @@ jobs:
           merge-multiple: true
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-verified-0-1-2:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_verified && github.repository == 'alejandro-soto-franco/collint' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify immutable source and wheel digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/alejandro-soto-franco/collint/git/ref/tags/collint-0.1.2 --jq .object.sha)" = "8430824efeb06c0a5ac5019e0df55a714fdd5e0e"
+          mkdir dist
+          gh release download collint-0.1.2 --repo alejandro-soto-franco/collint --dir dist --pattern collint-0.1.2-cp310-abi3-manylinux_2_28_x86_64.whl
+          cd dist
+          echo "021a884eefa27074ae9abccc449ad54ec97db07740dfc456b74edcaa8393de9e  collint-0.1.2-cp310-abi3-manylinux_2_28_x86_64.whl" | sha256sum --check --strict
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 1
+      - name: Publish the exact checked wheel
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          packages-dir: dist/
