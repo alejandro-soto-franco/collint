@@ -42,6 +42,7 @@ def test_rejected_layout_restores_actual_figure(monkeypatch):
     original_in_layout = ax.get_in_layout()
 
     def worse(fig):
+        ax = fig.axes[0]
         ax.set_position([-.5, -.5, .8, .8])
         ax.get_xticklabels()[0].set_rotation(90)
         return True
@@ -67,6 +68,7 @@ def test_partial_failure_rolls_back(monkeypatch):
     before = collint.check(fig).total()
 
     def partial(fig):
+        ax = fig.axes[0]
         ax.set_position([-.5, -.5, .8, .8])
         return False
 
