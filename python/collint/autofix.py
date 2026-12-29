@@ -9,6 +9,7 @@ import math
 from copy import deepcopy
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib import pyplot as plt
 
 from . import check
 
@@ -152,6 +153,7 @@ def autofix(fig, **check_kwargs):
             break
         before = best.total()
         snapshot = _LayoutSnapshot(fig)
+        trial = None
         try:
             trial = deepcopy(fig)
             FigureCanvasAgg(trial)
@@ -170,6 +172,11 @@ def autofix(fig, **check_kwargs):
         except Exception:
             # No original layout operations have been attempted.
             continue
+        finally:
+            if trial is not None:
+                # Matplotlib deepcopy can register a cloned pyplot manager.
+                # Close by identity; the caller’s figure remains untouched.
+                plt.close(trial)
 
         try:
             new_layout.apply(fig, freeze=True)

@@ -77,3 +77,14 @@ def test_partial_failure_rolls_back(monkeypatch):
     assert result.actions == []
     assert result.residual.total() == collint.check(fig).total() == before
     plt.close(fig)
+
+
+def test_trials_do_not_leak_or_close_original_figures():
+    fig, ax = plt.subplots(figsize=(2, 2))
+    ax.set_xticks(range(12))
+    ax.set_xticklabels([f"long label {i}" for i in range(12)])
+    before = set(plt.get_fignums())
+    autofix(fig)
+    assert set(plt.get_fignums()) == before
+    assert plt.fignum_exists(fig.number)
+    plt.close(fig)
