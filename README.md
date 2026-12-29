@@ -13,7 +13,13 @@ Detection is geometry-based over the rendered bounding boxes. The over-data case
 
 ## Install
 
-Building requires a Rust toolchain (the core is a compiled extension).
+Install the verified Linux x86_64 ABI3 wheel from PyPI (CPython 3.10+):
+
+```bash
+python -m pip install collint==0.1.2
+```
+
+For source installation, a Rust toolchain is required (the core is a compiled extension).
 
 ```bash
 pip install git+https://github.com/alejandro-soto-franco/collint
