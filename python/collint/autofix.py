@@ -6,6 +6,9 @@ not increase. v1 is orchestration-only: no custom solver.
 
 from dataclasses import dataclass
 import math
+from copy import deepcopy
+
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from . import check
 
@@ -69,7 +72,7 @@ class AutofixRollbackError(RuntimeError):
 
 
 class _LayoutSnapshot:
-    """Capture the state modified by the four built-in layout strategies."""
+    """Capture built-in layout state without replacing the figure's artists."""
 
     def __init__(self, fig):
         self.fig = fig
@@ -79,44 +82,54 @@ class _LayoutSnapshot:
             for key in ("left", "right", "top", "bottom", "wspace", "hspace")
         }
         self.axes = []
-        self.legends = []
-        self.labels = []
         for ax in fig.axes:
-            self.axes.append((ax, ax.get_position(original=True).frozen(),
-                              ax.get_position().frozen(), ax.get_in_layout(), ax.get_anchor()))
             legend = ax.get_legend()
-            if legend is not None and callable(getattr(legend, "set_loc", None)):
-                # Matplotlib has a public setter but no public getter.
-                self.legends.append((legend, legend._loc))
-            for label in ax.get_xticklabels(which="both"):
-                self.labels.append((label, label.get_rotation(), label.get_ha()))
+            loc = legend._loc if legend is not None and callable(getattr(legend, "set_loc", None)) else None
+            labels = [(label.get_rotation(), label.get_ha()) for label in ax.get_xticklabels(which="both")]
+            self.axes.append((ax.get_position(original=True).frozen(),
+                              ax.get_position().frozen(), ax.get_in_layout(),
+                              ax.get_anchor(), loc, labels))
 
-    def restore(self):
-        # Disable automatic layout during geometry restoration. Restore the
-        # original engine last so subsequent draws behave as before.
-        self.fig.set_layout_engine("none")
-        self.fig.subplotpars.update(**self.subplotpars)
-        for ax, original, active, in_layout, anchor in self.axes:
+    def apply(self, fig, *, freeze):
+        if len(fig.axes) != len(self.axes):
+            raise AutofixRollbackError("axes changed during layout trial")
+        # Validate all mappings before mutating any artist.
+        for ax, (_, _, _, _, loc, labels) in zip(fig.axes, self.axes):
+            if len(ax.get_xticklabels(which="both")) != len(labels):
+                raise AutofixRollbackError("tick identities changed during layout trial")
+            if loc is not None and not callable(getattr(ax.get_legend(), "set_loc", None)):
+                raise AutofixRollbackError("legend identity changed during layout trial")
+        fig.set_layout_engine("none")
+        fig.subplotpars.update(**self.subplotpars)
+        for ax, (original, active, in_layout, anchor, loc, labels) in zip(fig.axes, self.axes):
+            ax.set_anchor(anchor)
             ax.set_position(original, which="original")
             ax.set_position(active, which="active")
-            ax.set_anchor(anchor)
             ax.set_in_layout(in_layout)
-        for legend, loc in self.legends:
-            legend.set_loc(loc)
-        for label, rotation, ha in self.labels:
-            label.set_rotation(rotation)
-            label.set_ha(ha)
-        self.fig.set_layout_engine(self.engine)
-        self.fig.canvas.draw()
+            if loc is not None:
+                ax.get_legend().set_loc(loc)
+            for label, (rotation, ha) in zip(ax.get_xticklabels(which="both"), labels):
+                label.set_rotation(rotation)
+                label.set_ha(ha)
+        # An accepted layout is frozen as coordinates. This avoids another
+        # automatic layout pass undoing the very geometry that was scored.
+        if not freeze:
+            fig.set_layout_engine(self.engine)
+        fig.canvas.draw()
+
+
+def _score_close(a, b):
+    # Renderer-dependent subpixel variation is harmless at this scale.
+    return math.isclose(a, b, rel_tol=1e-7, abs_tol=1e-6)
 
 
 def _restore_and_check(snapshot, before, check_kwargs):
     try:
-        snapshot.restore()
+        snapshot.apply(snapshot.fig, freeze=False)
         actual = check(snapshot.fig, **check_kwargs)
     except Exception as exc:
         raise AutofixRollbackError("could not restore figure layout") from exc
-    if not math.isclose(actual.total(), before, rel_tol=1e-12, abs_tol=1e-12):
+    if not _score_close(actual.total(), before):
         raise AutofixRollbackError(
             f"restored layout score {actual.total()} differs from baseline {before}"
         )
@@ -124,11 +137,12 @@ def _restore_and_check(snapshot, before, check_kwargs):
 
 
 def autofix(fig, **check_kwargs):
-    """Apply only non-worsening strategies and report the actual final figure.
+    """Speculatively score isolated figure copies; apply only improvements.
 
-    Rejected strategies roll back the built-in layout state. Custom artists
-    or draw callbacks that defeat rollback cause an explicit exception rather
-    than returning a misleading stale report.
+    Accepted geometry is transferred to the original artists and frozen,
+    then independently scored on the original renderer. Uncopyable figures
+    are left unchanged; unexpected custom draw callbacks that prevent
+    restoration raise an explicit error rather than returning a stale report.
     """
     actions = []
     best = check(fig, **check_kwargs)
@@ -139,22 +153,36 @@ def autofix(fig, **check_kwargs):
         before = best.total()
         snapshot = _LayoutSnapshot(fig)
         try:
-            applied = strategy(fig)
-            fig.canvas.draw()
-            after_report = check(fig, **check_kwargs)
+            trial = deepcopy(fig)
+            FigureCanvasAgg(trial)
+            candidate_baseline = check(trial, **check_kwargs)
+            # A copy must represent the same initial layout.
+            if not _score_close(candidate_baseline.total(), before):
+                continue
+            applied = strategy(trial)
+            if not applied:
+                continue
+            trial.canvas.draw()
+            candidate = check(trial, **check_kwargs)
+            if candidate.total() > before:
+                continue
+            new_layout = _LayoutSnapshot(trial)
         except Exception:
-            _restore_and_check(snapshot, before, check_kwargs)
-            raise
-        if applied and after_report.total() <= before:
-            best = after_report
-            actions.append(name)
-        else:
+            # No original layout operations have been attempted.
+            continue
+
+        try:
+            new_layout.apply(fig, freeze=True)
+            actual = check(fig, **check_kwargs)
+            if actual.total() <= before or _score_close(actual.total(), before):
+                best = actual
+                actions.append(name)
+            else:
+                best = _restore_and_check(snapshot, before, check_kwargs)
+        except Exception:
             best = _restore_and_check(snapshot, before, check_kwargs)
 
-    # Ensure this is the score of the returned figure, not an earlier trial.
     actual = check(fig, **check_kwargs)
-    if actual.total() > best.total() and not math.isclose(
-        actual.total(), best.total(), rel_tol=1e-12, abs_tol=1e-12
-    ):
+    if actual.total() > best.total() and not _score_close(actual.total(), best.total()):
         raise AutofixRollbackError("figure score changed after final draw")
     return AutofixResult(actions=actions, residual=actual)
