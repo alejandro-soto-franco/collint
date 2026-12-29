@@ -27,3 +27,51 @@ def test_autofix_never_worse_on_clean_figure():
     assert after <= before
     assert isinstance(result.actions, list)
     plt.close(fig)
+
+
+def test_rejected_layout_restores_actual_figure(monkeypatch):
+    import importlib
+    module = importlib.import_module("collint.autofix")
+    fig, ax = plt.subplots(figsize=(2, 2))
+    ax.plot([0, 1], [0, 1])
+    ax.set_ylabel("very very long y label")
+    ax.set_xticks(range(10))
+    ax.set_xticklabels([f"label-{i}" for i in range(10)])
+    before = collint.check(fig).total()
+    original = ax.get_position().bounds
+    original_in_layout = ax.get_in_layout()
+
+    def worse(fig):
+        ax.set_position([-.5, -.5, .8, .8])
+        ax.get_xticklabels()[0].set_rotation(90)
+        return True
+
+    monkeypatch.setattr(module, "STRATEGIES", [("worse", worse)])
+    result = module.autofix(fig)
+    assert result.actions == []
+    assert result.residual.total() == collint.check(fig).total()
+    assert result.residual.total() == before
+    assert ax.get_position().bounds == original
+    assert ax.get_in_layout() == original_in_layout
+    assert ax.get_xticklabels()[0].get_rotation() == 0
+    plt.close(fig)
+
+
+def test_partial_failure_rolls_back(monkeypatch):
+    import importlib
+    module = importlib.import_module("collint.autofix")
+    fig, ax = plt.subplots(figsize=(2, 2))
+    ax.set_ylabel("very very long y label")
+    ax.set_xticks(range(10))
+    ax.set_xticklabels([f"label-{i}" for i in range(10)])
+    before = collint.check(fig).total()
+
+    def partial(fig):
+        ax.set_position([-.5, -.5, .8, .8])
+        return False
+
+    monkeypatch.setattr(module, "STRATEGIES", [("partial", partial)])
+    result = module.autofix(fig)
+    assert result.actions == []
+    assert result.residual.total() == collint.check(fig).total() == before
+    plt.close(fig)

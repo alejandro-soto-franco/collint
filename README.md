@@ -86,7 +86,7 @@ print(result.actions)            # e.g. ["constrained_layout"]
 print(result.residual.has_collisions)  # what remains after fixing
 ```
 
-`autofix` reports exactly which steps it applied. It never returns a figure worse than the one it received.
+`autofix` reports exactly which steps it applied. Rejected layout changes are rolled back and the returned report is recomputed from the actual figure. If custom layout or draw callbacks prevent restoration, Collint raises an explicit error instead of returning a stale collision report.
 
 ## Annotated overlay
 
