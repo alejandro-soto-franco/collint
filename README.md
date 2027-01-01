@@ -1,15 +1,14 @@
 # collint
 
-Detect and auto-fix visual collisions in matplotlib figures.
+![Python · Matplotlib](https://img.shields.io/badge/Python-Matplotlib-365987?style=flat-square)
 
-`collint` inspects a rendered figure and finds overlapping or clipped elements:
+A legend can sit inside the axes without covering a single point. Collint samples the pixels underneath it before reporting a collision. It also checks tick labels, annotations, colour bars and subplot boundaries in the rendered figure.
 
-- text-text: tick labels, annotations, axis labels, titles, or legend text overlapping each other
-- clipping: titles, axis labels, or tick labels cut off by the figure edge
-- over-data: a legend or annotation covering plotted data
-- element-element: overlapping subplots, colorbars, or a suptitle colliding with subplot titles
+[Install](#install) · [Command line](#command-line)
 
-Detection is geometry-based over the rendered bounding boxes. The over-data case is confirmed by sampling the pixels underneath the decoration. A legend placed over an empty region of a sparse plot is reported only when data lies underneath.
+<img src="docs/readme/example.png" alt="The same legend obscures part of a parabola on the left and sits in an empty part of the axes on the right." width="610">
+
+Both boxes lie inside the axes. Only the first covers data. This schematic illustrates the pixel check in the [collision report](#report). [Figure source](docs/readme/example.tex)
 
 ## Install
 
